@@ -239,7 +239,7 @@ function init() {
     estado.textContent = 'Verificando…';
     boton.disabled = true;
     var clasificacion = await verificarRecibo(token, {
-      fetchFn: fetch,
+      fetchFn: window.fetch.bind(window),
       supabaseUrl: supabaseUrl,
       anonKey: anonKey
     });
