@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Verificación pública de recibos | DRAKON</title>
+<style>
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: #0d0d0d; color: white; font-family: Arial, sans-serif; }
+header { text-align: center; padding: 25px; background: #080808; border-bottom: 2px solid #d4af37; }
+header img { width: 120px; background: white; border-radius: 12px; }
+h1, h2, h3 { color: #d4af37; }
+main { max-width: 700px; margin: auto; padding: 20px; }
+.card { background: #191919; border: 1px solid #66552c; border-radius: 12px; padding: 20px; margin-bottom: 15px; overflow-wrap: anywhere; }
+nav { margin: 15px 0; text-align: center; }
+nav a { color: #d4af37; margin: 0 10px; }
+button, .btn { display: inline-block; background: #d4af37; color: #000; border: none; border-radius: 8px; padding: 12px 18px; font-weight: bold; cursor: pointer; margin: 4px 0; }
+button:disabled { opacity: .5; cursor: wait; }
+input { width: 100%; padding: 10px; margin: 6px 0 12px; border-radius: 8px; border: 1px solid #66552c; background: #0d0d0d; color: white; }
+label { font-weight: bold; }
+.mensaje { padding: 12px; border-radius: 8px; margin: 10px 0; }
+.error { background: #3d0d0d; border: 1px solid #a33; }
+.ok { background: #0d3d1a; border: 1px solid #3a3; }
+.aviso { background: #3d330d; border: 1px solid #a80; }
+.resultado { font-size: 18px; font-weight: bold; }
+.dato { margin: 6px 0; }
+.dato span { color: #d4af37; font-weight: bold; }
+footer { text-align: center; color: #999; font-size: 13px; padding: 20px; }
+</style>
+<link rel="stylesheet" href="estilos.css">
+</head>
+
+<body>
+<a class="skip-link" href="#contenido">Saltar al contenido</a>
+
+<header>
+  <img src="logo-drakon.png" alt="DRAKON">
+  <h1>DRAKON</h1>
+  <p>Verificación pública de recibos - Grupo DRAKON SHOP BARBER S.A.S.</p>
+  <p>Registro SEP-CONOCER CE0059-OC181-25</p>
+</header>
+
+<main id="contenido">
+
+  <nav>
+    <a href="index.html">Inicio</a>
+    <a href="aula.html">Aula virtual</a>
+    <a href="partners.html">Portal de asociados</a>
+  </nav>
+
+  <div class="card">
+    <h2>Verificar un recibo</h2>
+    <p>Escanea el código QR de tu recibo o abre el enlace que trae. Esta página solo confirma si el recibo es válido y muestra su folio y su emisor. Nunca muestra datos personales.</p>
+    <p id="estado" role="status">Listo para verificar.</p>
+    <div id="resultado" hidden>
+      <p class="resultado" id="resultadoTitulo"></p>
+      <p class="dato" id="resultadoFolio" hidden>Folio: <span id="folioValor"></span></p>
+      <p class="dato" id="resultadoEmisor" hidden>Emisor: <span id="emisorValor"></span></p>
+      <p id="resultadoDetalle"></p>
+    </div>
+    <p class="mensaje error" id="mensajeError" hidden></p>
+    <form id="formToken">
+      <label for="tokenManual">Token del recibo</label>
+      <input id="tokenManual" autocomplete="off" placeholder="Pega aquí el token del código QR">
+      <button type="submit" id="botonVerificar">Verificar</button>
+    </form>
+    <p>Si el enlace no trajo el token, pégalo arriba y pulsa Verificar.</p>
+  </div>
+
+  <noscript><p class="mensaje error">Esta página necesita JavaScript para verificar el recibo.</p></noscript>
+
+</main>
+
+<footer>
+  <p>Grupo DRAKON SHOP BARBER S.A.S. — Registro SEP-CONOCER CE0059-OC181-25</p>
+  <p>La verificación pública solo muestra el estado, el folio y el emisor del recibo. Este comprobante administrativo no sustituye al CFDI.</p>
+</footer>
+
+<!-- OT-DT-PARTNERS-08-LU, fusión 2026-12-04: la configuración por entorno
+     (config-entorno.js) se carga ANTES del script de verificación, como en
+     partners.html y administracion.html. Sin ella, window.DRAKON_SUPABASE_URL /
+     window.DRAKON_SUPABASE_ANON_KEY quedan vacíos y la página ya fallaba
+     cerrada (error-config); ahora puede conectar al entorno elegido cuando
+     DT defina los valores. -->
+<script src="config-entorno.js"></script>
+<script>
+// Verificación pública de recibos (OT-DT-PARTNERS-06, Frente B).
+// Página pública, sin sesión. Llama a la verificación pública
+// EXISTENTE: la Edge Function EF-01 verificar-recibo-publico
+// (POST {SUPABASE_URL}/functions/v1/verificar-recibo-publico con
+// { token }), que internamente invoca la RPC
+// partners.verificar_recibo_publico. No se crea ningún endpoint
+// nuevo ni se modifica ninguno existente.
+// La URL y la clave anónima se configuran en el despliegue con los
+// globales window.DRAKON_SUPABASE_URL y
+// window.DRAKON_SUPABASE_ANON_KEY (los mismos que usa el portal).
+// Si no están definidos, la página muestra un error visible y NO
+// conecta a nada por defecto.
+// El token viaja en la URL como ?token=... (canónico: así lo emite
+// EF-02 preparar-qr-recibo en la carga útil del QR). Se acepta
+// ?t=... como respaldo histórico; si vienen los dos, manda ?token=.
+// El token tiene 43 caracteres base64url (32 bytes, igual que en
+// EF-02 y en verificar-recibo.mjs). Solo se muestran datos no
+// personales: estado, folio y emisor. Nunca titular, asociado,
+// importe ni sede.
+
+// Formato del token QR: 32 bytes en base64url, 43 caracteres.
+function esTokenValido(token) {
+  return typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
+}
+
+// Lee el token de una URL. Devuelve { token } si es válido,
+// { ausente: true } si no viene ningún parámetro,
+// { invalido: true } si viene pero no cumple el formato.
+function tokenDeUrl(href) {
+  var u;
+  try { u = new URL(href); } catch (e) { return { ausente: true }; }
+  var t = u.searchParams.get('token') || u.searchParams.get('t') || '';
+  if (!t) return { ausente: true };
+  if (!esTokenValido(t)) return { invalido: true };
+  return { token: t };
+}
+
+// Clasifica la respuesta de EF-01 en un estado de la página.
+// La respuesta actual de la RPC es { valido, estado, folio, emisor }.
+// El estado 'cancelado' lo devuelve el backend desde la corrección
+// de DT (sql/14-recibo-cancelado.sql, commit 194142f0, H-FB-01):
+// un recibo cancelado llega como valido === false y
+// estado === 'cancelado', y esta página lo muestra como cancelado.
+function clasificarRespuesta(respuesta, estadoHttp) {
+  if (estadoHttp === 429 || (respuesta && respuesta.codigo === 'LIMITE_FRECUENCIA')) {
+    return { estado: 'limite' };
+  }
+  if (respuesta && respuesta.estado === 'cancelado') {
+    return { estado: 'cancelado', folio: respuesta.folio || null, emisor: respuesta.emisor || 'Grupo DRAKON' };
+  }
+  if (respuesta && respuesta.valido === true) {
+    return { estado: 'valido', folio: respuesta.folio || null, emisor: respuesta.emisor || 'Grupo DRAKON' };
+  }
+  if (respuesta && respuesta.valido === false) {
+    return { estado: 'inexistente', folio: null, emisor: respuesta.emisor || 'Grupo DRAKON' };
+  }
+  return { estado: 'error' };
+}
+
+// Verifica un token contra EF-01. deps: { fetchFn, supabaseUrl,
+// anonKey }. Nunca lanza: cualquier fallo devuelve un estado.
+// No conecta a nada si falta la configuración o el token no vale.
+async function verificarRecibo(token, deps) {
+  if (!deps || !deps.supabaseUrl || !deps.anonKey) {
+    return { estado: 'error-config' };
+  }
+  if (!esTokenValido(token)) {
+    return { estado: 'token-invalido' };
+  }
+  var base = String(deps.supabaseUrl).replace(/\/+$/, '');
+  var url = base + '/functions/v1/verificar-recibo-publico';
+  var respuestaHttp;
+  try {
+    respuestaHttp = await deps.fetchFn(url, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'apikey': deps.anonKey,
+        'Authorization': 'Bearer ' + deps.anonKey
+      },
+      body: JSON.stringify({ token: token })
+    });
+  } catch (e) {
+    return { estado: 'error' };
+  }
+  var cuerpo = null;
+  try { cuerpo = await respuestaHttp.json(); } catch (e) { cuerpo = null; }
+  if (!respuestaHttp.ok && respuestaHttp.status !== 429) {
+    return { estado: 'error' };
+  }
+  return clasificarRespuesta(cuerpo, respuestaHttp.status);
+}
+
+function init() {
+  var $ = function (id) { return document.getElementById(id); };
+  var estado = $('estado');
+  var resultado = $('resultado');
+  var resultadoTitulo = $('resultadoTitulo');
+  var resultadoFolio = $('resultadoFolio');
+  var resultadoEmisor = $('resultadoEmisor');
+  var folioValor = $('folioValor');
+  var emisorValor = $('emisorValor');
+  var resultadoDetalle = $('resultadoDetalle');
+  var mensajeError = $('mensajeError');
+  var boton = $('botonVerificar');
+  var entrada = $('tokenManual');
+
+  var supabaseUrl = (typeof window !== 'undefined' && window.DRAKON_SUPABASE_URL) || '';
+  var anonKey = (typeof window !== 'undefined' && window.DRAKON_SUPABASE_ANON_KEY) || '';
+
+  function mostrarError(texto) {
+    resultado.hidden = true;
+    mensajeError.textContent = texto;
+    mensajeError.hidden = false;
+  }
+  function limpiarError() { mensajeError.hidden = true; }
+
+  function mostrarResultado(clasificacion) {
+    limpiarError();
+    resultado.hidden = false;
+    resultadoFolio.hidden = true;
+    resultadoEmisor.hidden = true;
+    folioValor.textContent = '';
+    emisorValor.textContent = '';
+    if (clasificacion.estado === 'valido') {
+      resultadoTitulo.textContent = 'Recibo válido';
+      resultadoTitulo.style.color = '#3a3';
+      if (clasificacion.folio) { folioValor.textContent = clasificacion.folio; resultadoFolio.hidden = false; }
+      if (clasificacion.emisor) { emisorValor.textContent = clasificacion.emisor; resultadoEmisor.hidden = false; }
+      resultadoDetalle.textContent = 'Este folio corresponde a un recibo vigente de Grupo DRAKON.';
+    } else if (clasificacion.estado === 'cancelado') {
+      resultadoTitulo.textContent = 'Recibo cancelado';
+      resultadoTitulo.style.color = '#a80';
+      if (clasificacion.folio) { folioValor.textContent = clasificacion.folio; resultadoFolio.hidden = false; }
+      if (clasificacion.emisor) { emisorValor.textContent = clasificacion.emisor; resultadoEmisor.hidden = false; }
+      resultadoDetalle.textContent = 'Este recibo fue cancelado y ya no es válido. Si crees que es un error, contacta a Dirección General.';
+    } else if (clasificacion.estado === 'inexistente') {
+      resultadoTitulo.textContent = 'Recibo no encontrado';
+      resultadoTitulo.style.color = '#a33';
+      resultadoDetalle.textContent = 'El token no corresponde a ningún recibo válido. Revisa el enlace o el código QR e inténtalo de nuevo.';
+    } else if (clasificacion.estado === 'limite') {
+      mostrarError('Demasiados intentos. Espera unos minutos e inténtalo de nuevo.');
+    } else if (clasificacion.estado === 'token-invalido') {
+      mostrarError('Token no válido. El enlace no trae un token válido: revisa el código QR o pega el token completo en el campo de abajo.');
+    } else if (clasificacion.estado === 'error-config') {
+      mostrarError('Verificación no disponible: falta la configuración del portal. Avisa a Dirección General.');
+    } else {
+      mostrarError('No se pudo verificar el recibo en este momento. Revisa tu conexión e inténtalo de nuevo.');
+    }
+  }
+
+  async function verificar(token) {
+    estado.textContent = 'Verificando…';
+    boton.disabled = true;
+    var clasificacion = await verificarRecibo(token, {
+      fetchFn: fetch,
+      supabaseUrl: supabaseUrl,
+      anonKey: anonKey
+    });
+    estado.textContent = 'Verificación terminada.';
+    boton.disabled = false;
+    mostrarResultado(clasificacion);
+  }
+
+  if (!supabaseUrl || !anonKey) {
+    estado.textContent = 'Verificación no disponible.';
+    mostrarError('Verificación no disponible: falta la configuración del portal. Avisa a Dirección General.');
+    return;
+  }
+
+  var leido = tokenDeUrl(window.location.href);
+  if (leido.ausente) {
+    estado.textContent = 'Falta el token del recibo.';
+    mostrarError('Falta el token del recibo. Abre el enlace del código QR o pega el token en el campo de abajo y pulsa Verificar.');
+  } else if (leido.invalido) {
+    estado.textContent = 'Token no válido.';
+    mostrarResultado({ estado: 'token-invalido' });
+  } else {
+    verificar(leido.token);
+  }
+
+  $('formToken').addEventListener('submit', function (ev) {
+    ev.preventDefault();
+    limpiarError();
+    var valor = (entrada.value || '').trim();
+    if (!esTokenValido(valor)) {
+      estado.textContent = 'Token no válido.';
+      mostrarResultado({ estado: 'token-invalido' });
+      return;
+    }
+    verificar(valor);
+  });
+}
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+  document.addEventListener('DOMContentLoaded', init);
+}
+</script>
+</body>
+</html>

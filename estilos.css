@@ -1,0 +1,24 @@
+/* FRENTE 3 (EV-INTEGRACIÓN-01-C4): hoja de estilos compartida.
+   P-24 (parcial): las reglas comunes NUEVAS viven aquí, enlazadas desde
+   las 70 páginas tras su <style>. El CSS heredado de cada página se
+   conserva en su <style> para no interferir con los diffs paralelos de
+   los Frentes 1 y 2; la extracción completa del CSS duplicado queda
+   documentada como pendiente (ver informe del frente).
+   P-13: la media query a 600 px común (h1 24 px, section, card) llega
+   también a index.html, que no la tenía.
+   P-15: indicador de foco visible y enlace "Saltar al contenido".
+   P-20: área táctil de los enlaces del nav >= 24 px.
+   P-26: texto de tablas en móvil con mínimo de 14 px. */
+:focus-visible { outline: 2px solid #d4af37; outline-offset: 2px; }
+.skip-link { position: absolute; left: -10000px; top: auto; width: 1px; height: 1px; overflow: hidden; background: #d4af37; color: #000; padding: 10px 16px; font-weight: bold; z-index: 100; border-radius: 0 0 6px 0; }
+.skip-link:focus { position: absolute; left: 0; top: 0; width: auto; height: auto; overflow: visible; }
+nav { display: flex; justify-content: center; flex-wrap: wrap; gap: 20px; padding: 18px; background: #181818; }
+nav a { color: #d4af37; text-decoration: none; font-size: 14px; padding: 8px 12px; }
+@media (max-width: 600px) {
+  header h1 { font-size: 24px; }
+  section { padding: 30px 12px; }
+  .card { padding: 18px; }
+  table { font-size: 14px; }
+  .hero { padding: 40px 16px; }
+  .hero h2 { font-size: 28px; }
+}
