@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnóstico fetch — PNAV-03 (OT-DT-PARTNERS-11, Frente A)</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5em; line-height: 1.5; color: #111; background: #fff; }
+  h1 { font-size: 1.3em; }
+  h2 { font-size: 1.1em; margin-top: 1.5em; }
+  code, pre { font-family: ui-monospace, monospace; }
+  pre { background: #f4f4f4; padding: .8em; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+  .campo { margin: .4em 0; }
+  .etiqueta { font-weight: bold; }
+  #registro article { border: 1px solid #999; padding: .8em; margin: .8em 0; }
+  #registro article h3 { margin: 0 0 .5em 0; font-size: 1em; }
+  button { font-size: 1em; padding: .5em 1em; cursor: pointer; }
+  .nota { background: #fff8e1; border: 1px solid #d9a400; padding: .8em; }
+</style>
+</head>
+<body>
+<h1>Diagnóstico fetch — PNAV-03</h1>
+<p>Orden OT-DT-PARTNERS-11-LU, Frente A. Página instrumentada de diagnóstico:
+replica <strong>exactamente</strong> el fetch de <code>verificar-recibo.html</code>
+(misma URL de función, mismas cabeceras <code>apikey</code> +
+<code>content-type</code>, mismo cuerpo <code>{token}</code>) y escribe el
+resultado en el DOM visible, sin depender de DevTools.</p>
+
+<div class="nota">
+<p><strong>Comportamiento de ejecución (documentado):</strong> el fetch
+<strong>no</strong> se dispara al cargar sin más. Al cargar, se ejecuta
+<strong>una sola vez y solo si la URL trae <code>?token=</code></strong>
+(válido), igual que hace la página real. Sin token en la URL, la página
+solo muestra el estado y espera al botón. El botón
+“Re-ejecutar verificación” vuelve a correr el fetch con el mismo token,
+una llamada por pulsación. Cada ejecución añade una entrada numerada al
+registro visible, sin borrar las anteriores.</p>
+<p><strong>Destino:</strong> solo el proyecto temporal, a través de
+<code>config-entorno.js</code> (<code>window.DRAKON_SUPABASE_URL</code> y
+<code>window.DRAKON_SUPABASE_ANON_KEY</code>). La clave publicable
+<strong>no</strong> está escrita en este archivo ni se muestra en esta
+página (solo se indica si está presente o ausente).</p>
+</div>
+
+<h2>Estado</h2>
+<div class="campo"><span class="etiqueta">Configuración:</span> <span id="estadoConfig">Comprobando…</span></div>
+<div class="campo"><span class="etiqueta">URL de función:</span> <code id="urlFuncion">—</code></div>
+<div class="campo"><span class="etiqueta">Token de la URL:</span> <code id="tokenMostrado">—</code></div>
+<div class="campo"><span class="etiqueta">Estado del token:</span> <span id="estadoToken">—</span></div>
+<div class="campo"><span class="etiqueta">Último resultado:</span> <span id="estadoGeneral">Sin ejecutar todavía.</span></div>
+<p><button id="botonReejecutar" type="button">Re-ejecutar verificación</button></p>
+
+<h2>Registro de ejecuciones</h2>
+<div id="registro"><p>Sin ejecuciones todavía.</p></div>
+
+<script src="config-entorno.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var $ = function (id) { return document.getElementById(id); };
+  var estadoConfigEl = $('estadoConfig');
+  var urlFuncionEl = $('urlFuncion');
+  var tokenMostradoEl = $('tokenMostrado');
+  var estadoTokenEl = $('estadoToken');
+  var estadoGeneralEl = $('estadoGeneral');
+  var registroEl = $('registro');
+  var botonEl = $('botonReejecutar');
+
+  var contador = 0;
+  var tokenActual = null;
+  var configOk = false;
+  var supabaseUrl = '';
+  var anonKey = '';
+
+  // Misma validación de formato que verificar-recibo.html:
+  // 43 caracteres base64url (32 bytes).
+  function esTokenValido(token) {
+    return typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
+  }
+
+  // Misma lectura de token que verificar-recibo.html: ?token= manda,
+  // ?t= es respaldo histórico.
+  function tokenDeUrl(href) {
+    var u;
+    try { u = new URL(href); } catch (e) { return { ausente: true }; }
+    var t = u.searchParams.get('token') || u.searchParams.get('t') || '';
+    if (!t) return { ausente: true };
+    if (!esTokenValido(t)) return { invalido: true, valor: t };
+    return { token: t };
+  }
+
+  // Misma clasificación que verificar-recibo.html (clasificarRespuesta),
+  // con la regla aplicada registrada en cada entrada.
+  function clasificarRespuesta(respuesta, estadoHttp) {
+    if (estadoHttp === 429 || (respuesta && respuesta.codigo === 'LIMITE_FRECUENCIA')) {
+      return { estado: 'limite', regla: 'estadoHttp === 429 o respuesta.codigo === "LIMITE_FRECUENCIA"' };
+    }
+    if (respuesta && respuesta.estado === 'cancelado') {
+      return { estado: 'cancelado', folio: respuesta.folio || null, emisor: respuesta.emisor || 'Grupo DRAKON', regla: 'respuesta.estado === "cancelado"' };
+    }
+    if (respuesta && respuesta.valido === true) {
+      return { estado: 'valido', folio: respuesta.folio || null, emisor: respuesta.emisor || 'Grupo DRAKON', regla: 'respuesta.valido === true' };
+    }
+    if (respuesta && respuesta.valido === false) {
+      return { estado: 'inexistente', folio: null, emisor: respuesta.emisor || 'Grupo DRAKON', regla: 'respuesta.valido === false (lo que la página real mostraría como "Recibo no encontrado")' };
+    }
+    return { estado: 'error', regla: 'ninguna condición de clasificarRespuesta se cumplió' };
+  }
+
+  // Nombres de cabeceras de respuesta que el navegador expone y que se
+  // muestran cuando están presentes (las demás quedan como "no expuesta").
+  var CABECERAS_INTERES = [
+    'content-type',
+    'access-control-allow-origin',
+    'access-control-allow-methods',
+    'access-control-allow-headers',
+    'x-ratelimit-limit',
+    'x-ratelimit-remaining',
+    'x-ratelimit-reset',
+    'sb-request-id',
+    'x-deno-execution-id',
+    'cf-ray',
+    'server'
+  ];
+
+  function linea(etiqueta, valor) {
+    var p = document.createElement('p');
+    var b = document.createElement('b');
+    b.textContent = etiqueta + ': ';
+    p.appendChild(b);
+    p.appendChild(document.createTextNode(valor));
+    return p;
+  }
+
+  function pre(etiqueta, valor) {
+    var p = document.createElement('p');
+    var b = document.createElement('b');
+    b.textContent = etiqueta + ': ';
+    p.appendChild(b);
+    var code = document.createElement('pre');
+    code.textContent = valor;
+    p.appendChild(code);
+    return p;
+  }
+
+  function agregarEntrada(datos) {
+    contador += 1;
+    var placeholder = registroEl.querySelector('p');
+    if (placeholder && contador === 1) { registroEl.textContent = ''; }
+    var art = document.createElement('article');
+    var h3 = document.createElement('h3');
+    h3.textContent = 'Ejecución #' + contador + ' — ' + datos.horaLocal;
+    art.appendChild(h3);
+    art.appendChild(linea('Estado del fetch', datos.estadoFetch));
+    if (datos.errorNombre) {
+      art.appendChild(linea('Error (nombre)', datos.errorNombre));
+      art.appendChild(linea('Error (mensaje)', datos.errorMensaje));
+    }
+    art.appendChild(linea('Código HTTP', datos.codigoHttp));
+    art.appendChild(linea('Duración', datos.duracionMs + ' ms'));
+    art.appendChild(pre('Cabeceras de respuesta (expuestas por el navegador)', datos.cabecerasTexto));
+    art.appendChild(pre('Cuerpo de respuesta (texto íntegro)', datos.cuerpoTexto));
+    art.appendChild(linea('Clasificación que daría la página real', datos.clasificacion));
+    art.appendChild(linea('Regla aplicada', datos.regla));
+    art.appendChild(linea('Mensaje que mostraría la página real', datos.mensajePaginaReal));
+    registroEl.appendChild(art);
+  }
+
+  function mensajePaginaReal(clasificacion) {
+    if (clasificacion === 'inexistente') return 'Recibo no encontrado';
+    if (clasificacion === 'limite') return 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.';
+    if (clasificacion === 'token-invalido') return 'Token no válido. El enlace no trae un token válido.';
+    if (clasificacion === 'error-config') return 'Falta configuración (mensaje de configuración de la página real).';
+    if (clasificacion === 'valido') return 'Recibo válido';
+    if (clasificacion === 'cancelado') return 'Recibo cancelado';
+    return 'No se pudo verificar el recibo en este momento';
+  }
+
+  // Réplica EXACTA del fetch de verificar-recibo.html (líneas 147-178):
+  // fetch plano de window.fetch, URL = supabaseUrl +
+  // '/functions/v1/verificar-recibo-publico', cabeceras
+  // {'content-type': 'application/json', 'apikey': anonKey},
+  // cuerpo JSON.stringify({token: token}).
+  // Instrumentación: estado, error (nombre/mensaje), código HTTP,
+  // cabeceras expuestas, cuerpo íntegro como texto, duración, clasificación.
+  async function ejecutar() {
+    var horaLocal = new Date().toLocaleString();
+    if (!configOk) {
+      estadoGeneralEl.textContent = 'falta configuración';
+      agregarEntrada({
+        horaLocal: horaLocal,
+        estadoFetch: 'no ejecutado: falta configuración',
+        errorNombre: '',
+        errorMensaje: '',
+        codigoHttp: '— (sin llamada)',
+        duracionMs: 0,
+        cabecerasTexto: '— (sin llamada)',
+        cuerpoTexto: '— (sin llamada)',
+        clasificacion: 'error-config',
+        regla: 'falta window.DRAKON_SUPABASE_URL o window.DRAKON_SUPABASE_ANON_KEY (o config-entorno.js reportó error)',
+        mensajePaginaReal: mensajePaginaReal('error-config')
+      });
+      return;
+    }
+    if (!esTokenValido(tokenActual)) {
+      estadoGeneralEl.textContent = 'token inválido o ausente';
+      agregarEntrada({
+        horaLocal: horaLocal,
+        estadoFetch: 'no ejecutado: token inválido o ausente',
+        errorNombre: '',
+        errorMensaje: '',
+        codigoHttp: '— (sin llamada)',
+        duracionMs: 0,
+        cabecerasTexto: '— (sin llamada)',
+        cuerpoTexto: '— (sin llamada)',
+        clasificacion: 'token-invalido',
+        regla: 'el token no cumple /^[A-Za-z0-9_-]{43}$/ o no viene en la URL',
+        mensajePaginaReal: mensajePaginaReal('token-invalido')
+      });
+      return;
+    }
+
+    var base = String(supabaseUrl).replace(/\/+$/, '');
+    var url = base + '/functions/v1/verificar-recibo-publico';
+    var inicio = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    var respuestaHttp = null;
+    var errorLanzado = null;
+    try {
+      respuestaHttp = await window.fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'apikey': anonKey
+        },
+        body: JSON.stringify({ token: tokenActual })
+      });
+    } catch (e) {
+      errorLanzado = e;
+    }
+    var fin = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    var duracionMs = Math.round(fin - inicio);
+
+    if (errorLanzado) {
+      var nombre = (errorLanzado && errorLanzado.name) ? String(errorLanzado.name) : 'Error';
+      var mensaje = (errorLanzado && errorLanzado.message) ? String(errorLanzado.message) : String(errorLanzado);
+      estadoGeneralEl.textContent = 'error: el fetch lanzó (' + nombre + ')';
+      agregarEntrada({
+        horaLocal: horaLocal,
+        estadoFetch: 'throw (el fetch lanzó una excepción)',
+        errorNombre: nombre,
+        errorMensaje: mensaje,
+        codigoHttp: '— (sin respuesta)',
+        duracionMs: duracionMs,
+        cabecerasTexto: '— (sin respuesta)',
+        cuerpoTexto: '— (sin respuesta)',
+        clasificacion: 'error',
+        regla: 'el fetch lanzó: verificarRecibo devuelve { estado: "error" }',
+        mensajePaginaReal: mensajePaginaReal('error')
+      });
+      return;
+    }
+
+    var codigoHttp = respuestaHttp.status;
+    var cabecerasTexto = '';
+    try {
+      var lineas = [];
+      CABECERAS_INTERES.forEach(function (nombreCab) {
+        var valor = respuestaHttp.headers.get(nombreCab);
+        lineas.push(nombreCab + ': ' + (valor === null ? '(no expuesta)' : valor));
+      });
+      var todas = [];
+      respuestaHttp.headers.forEach(function (valor, nombreCab) { todas.push(nombreCab + ': ' + valor); });
+      cabecerasTexto = lineas.join('\n') + '\n--- todas las cabeceras expuestas ---\n' + (todas.length ? todas.join('\n') : '(ninguna)');
+    } catch (e) {
+      cabecerasTexto = '(no se pudieron leer las cabeceras: ' + String(e && e.message || e) + ')';
+    }
+
+    var cuerpoTexto = '';
+    try { cuerpoTexto = await respuestaHttp.text(); } catch (e) { cuerpoTexto = '(no se pudo leer el cuerpo: ' + String(e && e.message || e) + ')'; }
+
+    var cuerpoJson = null;
+    try { cuerpoJson = JSON.parse(cuerpoTexto); } catch (e) { cuerpoJson = null; }
+
+    var clasificacion;
+    if (!respuestaHttp.ok && respuestaHttp.status !== 429) {
+      clasificacion = { estado: 'error', regla: 'respuesta no-ok y estado distinto de 429 (cuerpo no JSON o no-ok: verificarRecibo devuelve { estado: "error" })' };
+    } else if (cuerpoJson === null) {
+      clasificacion = { estado: 'error', regla: 'cuerpo no JSON: verificarRecibo devuelve { estado: "error" }' };
+    } else {
+      clasificacion = clasificarRespuesta(cuerpoJson, respuestaHttp.status);
+    }
+
+    estadoGeneralEl.textContent = 'HTTP ' + codigoHttp + ' — clasificación: ' + clasificacion.estado;
+    agregarEntrada({
+      horaLocal: horaLocal,
+      estadoFetch: 'éxito (el fetch resolvió con respuesta)',
+      errorNombre: '',
+      errorMensaje: '',
+      codigoHttp: String(codigoHttp) + (respuestaHttp.ok ? ' (ok)' : ' (no-ok)'),
+      duracionMs: duracionMs,
+      cabecerasTexto: cabecerasTexto,
+      cuerpoTexto: cuerpoTexto,
+      clasificacion: clasificacion.estado,
+      regla: clasificacion.regla,
+      mensajePaginaReal: mensajePaginaReal(clasificacion.estado)
+    });
+  }
+
+  function init() {
+    supabaseUrl = (typeof window !== 'undefined' && window.DRAKON_SUPABASE_URL) || '';
+    anonKey = (typeof window !== 'undefined' && window.DRAKON_SUPABASE_ANON_KEY) || '';
+    var errorConfig = (typeof window !== 'undefined' && window.DRAKON_SUPABASE_CONFIG_ERROR) || '';
+    configOk = Boolean(supabaseUrl && anonKey && !errorConfig);
+    if (configOk) {
+      estadoConfigEl.textContent = 'presente (URL del proyecto temporal; clave publicable presente, no se muestra)';
+      urlFuncionEl.textContent = String(supabaseUrl).replace(/\/+$/, '') + '/functions/v1/verificar-recibo-publico';
+    } else {
+      estadoConfigEl.textContent = 'falta configuración' + (errorConfig ? ' — ' + errorConfig : ' (faltan los globales de config-entorno.js)');
+      urlFuncionEl.textContent = '— (sin configuración)';
+    }
+
+    var lectura = tokenDeUrl(window.location.href);
+    if (lectura.token) {
+      tokenActual = lectura.token;
+      tokenMostradoEl.textContent = lectura.token;
+      estadoTokenEl.textContent = 'válido (43 caracteres base64url)';
+    } else if (lectura.invalido) {
+      tokenActual = null;
+      tokenMostradoEl.textContent = lectura.valor || '(vacío)';
+      estadoTokenEl.textContent = 'inválido: no cumple 43 caracteres base64url (sin llamada)';
+    } else {
+      tokenActual = null;
+      tokenMostradoEl.textContent = '(ausente)';
+      estadoTokenEl.textContent = 'ausente (sin llamada; pulsa el botón tras añadir ?token= a la URL)';
+    }
+
+    botonEl.addEventListener('click', function () { ejecutar(); });
+
+    // Como la página real: al cargar, ejecutar solo si la URL trae
+    // ?token= válido y hay configuración. Sin token no se llama a nada.
+    if (lectura.token && configOk) {
+      ejecutar();
+    } else if (lectura.token && !configOk) {
+      estadoGeneralEl.textContent = 'falta configuración';
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
+</script>
+</body>
+</html>
