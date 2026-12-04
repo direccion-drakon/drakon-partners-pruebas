@@ -162,8 +162,7 @@ async function verificarRecibo(token, deps) {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'apikey': deps.anonKey,
-        'Authorization': 'Bearer ' + deps.anonKey
+        'apikey': deps.anonKey
       },
       body: JSON.stringify({ token: token })
     });
