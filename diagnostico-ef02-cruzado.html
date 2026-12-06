@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnóstico EF-02 acceso cruzado — CORRECCIÓN EF-02 Frente A</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5em; line-height: 1.5; color: #111; background: #fff; }
+  h1 { font-size: 1.3em; }
+  code, pre { font-family: ui-monospace, monospace; }
+  pre { background: #f4f4f4; padding: .8em; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+  .campo { margin: .4em 0; }
+  .etiqueta { font-weight: bold; }
+  .nota { background: #fff8e1; border: 1px solid #d9a400; padding: .8em; }
+</style>
+</head>
+<body>
+<h1>Diagnóstico EF-02 — acceso cruzado (denegación)</h1>
+<p>Orden OT-DG-DRAKON-PARTNERS-CIERRE-TOTAL — CORRECCIÓN EF-02, Frente A (2026-12-06). Página instrumentada: hace <strong>una sola</strong> llamada POST a la función <code>preparar-qr-recibo</code> con la sesión del asociado (-02) leída de localStorage, pidiendo el recibo sintético <code>DRK-2026-999998</code> del asociado DT-PNAV-TEST03, y muestra solo el código HTTP y, en error, el cuerpo del error; en éxito, solo folio y reutilizada. Nunca muestra el JWT, el token ni el qr_payload. Resultado esperado: <strong>HTTP 403 {"error":"sin permiso sobre este recibo"}</strong> — la sesión -02 no es titular de ese recibo (TEST03 tiene user_id NULL, así que ni la tercera vía por asociado puede acreditarlo).</p>
+<div class="nota"><p><strong>Ejecución:</strong> al cargar, si hay sesión y no hay un resultado guardado en esta pestaña, ejecuta una sola vez. Si recargas la página, muestra el resultado guardado sin hacer otra llamada. Sin sesión, no llama: inicia sesión en <a href="partners.html">partners.html</a> y recarga esta página.</p></div>
+<h2>Estado</h2>
+<div class="campo"><span class="etiqueta">Estado:</span> <span id="estado">Comprobando…</span></div>
+<div class="campo"><span class="etiqueta">Sesión:</span> <span id="sesion">—</span></div>
+<div class="campo"><span class="etiqueta">Código HTTP:</span> <span id="http">—</span></div>
+<div class="campo"><span class="etiqueta">Folio:</span> <span id="folio">—</span></div>
+<div class="campo"><span class="etiqueta">Reutilizada:</span> <span id="reutilizada">—</span></div>
+<div class="campo"><span class="etiqueta">Cuerpo del error:</span></div>
+<pre id="error">—</pre>
+<p id="notaGuardado"></p>
+<script src="config-entorno.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var RECIBO_ID = 'b56405ac-2736-42bd-b721-e833b07de1c4'; // DRK-2026-999998, sintetico, asociado DT-PNAV-TEST03 (user_id NULL)
+  var URL_FUNCION = 'https://kilusxphcybewodujsgh.supabase.co/functions/v1/preparar-qr-recibo';
+  var CLAVE_SESION = 'sb-kilusxphcybewodujsgh-auth-token';
+  var CLAVE_RESULTADO = 'ef02-diag-cruzado-resultado-v1';
+
+  function mostrar(r) {
+    $('estado').textContent = r.estado;
+    $('sesion').textContent = r.sesion;
+    $('http').textContent = r.http;
+    $('folio').textContent = r.folio;
+    $('reutilizada').textContent = r.reutilizada;
+    $('error').textContent = r.error;
+    $('notaGuardado').textContent = r.notaGuardado || '';
+  }
+
+  function guardar(r) {
+    try { sessionStorage.setItem(CLAVE_RESULTADO, JSON.stringify(r)); } catch (e) {}
+  }
+
+  // Resultado guardado: mostrar sin hacer otra llamada.
+  var previo = null;
+  try { previo = JSON.parse(sessionStorage.getItem(CLAVE_RESULTADO) || 'null'); } catch (e) {}
+  if (previo) {
+    previo.notaGuardado = 'Resultado guardado de la ejecución anterior en esta pestaña (sin nueva llamada a EF-02).';
+    mostrar(previo);
+    return;
+  }
+
+  // Sin sesión: no llamar.
+  var crudo = null;
+  try { crudo = localStorage.getItem(CLAVE_SESION); } catch (e) {}
+  if (!crudo) {
+    // Respaldo: cualquier clave de sesión de supabase-js en este origen.
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (/^sb-.*-auth-token$/.test(k)) { crudo = localStorage.getItem(k); break; }
+      }
+    } catch (e) {}
+  }
+  if (!crudo) {
+    mostrar({ estado: 'SIN SESION', sesion: 'ausente', http: '—', folio: '—', reutilizada: '—', error: '—' });
+    return;
+  }
+  var sesion = null;
+  try { sesion = JSON.parse(crudo); } catch (e) {}
+  var jwt = sesion && sesion.access_token;
+  if (typeof jwt !== 'string' || !jwt) {
+    mostrar({ estado: 'SESION ILEGIBLE', sesion: 'presente pero sin access_token', http: '—', folio: '—', reutilizada: '—', error: '—' });
+    return;
+  }
+
+  // Clave publicable (config-entorno.js, mismo patrón que diagnostico-fetch.html).
+  var anonKey = (window.DRAKON_SUPABASE_ANON_KEY || '');
+  if (!anonKey) {
+    mostrar({ estado: 'CONFIG AUSENTE', sesion: 'presente', http: '—', folio: '—', reutilizada: '—', error: '—' });
+    return;
+  }
+
+  mostrar({ estado: 'EJECUTANDO…', sesion: 'presente', http: '—', folio: '—', reutilizada: '—', error: '—' });
+
+  fetch(URL_FUNCION, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'apikey': anonKey,
+      'Authorization': 'Bearer ' + jwt
+    },
+    body: JSON.stringify({ recibo_id: RECIBO_ID })
+  }).then(function (resp) {
+    return resp.text().then(function (texto) {
+      var r;
+      if (resp.ok) {
+        var datos = null;
+        try { datos = JSON.parse(texto); } catch (e) {}
+        r = {
+          estado: 'COMPLETADO',
+          sesion: 'presente',
+          http: String(resp.status),
+          folio: (datos && datos.folio) ? String(datos.folio) : '—',
+          reutilizada: (datos && typeof datos.reutilizada !== 'undefined') ? String(datos.reutilizada) : '—',
+          error: '—'
+        };
+      } else {
+        r = {
+          estado: 'COMPLETADO (ERROR)',
+          sesion: 'presente',
+          http: String(resp.status),
+          folio: '—',
+          reutilizada: '—',
+          error: texto ? texto.slice(0, 2000) : '(cuerpo vacío)'
+        };
+      }
+      guardar(r);
+      mostrar(r);
+    });
+  }).catch(function (err) {
+    var r = {
+      estado: 'FALLO DE RED',
+      sesion: 'presente',
+      http: '—',
+      folio: '—',
+      reutilizada: '—',
+      error: (err && err.message) ? String(err.message).slice(0, 500) : 'error de red'
+    };
+    guardar(r);
+    mostrar(r);
+  });
+})();
+</script>
+</body>
+</html>
