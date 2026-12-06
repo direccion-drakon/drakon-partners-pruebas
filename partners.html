@@ -78,6 +78,24 @@ th { color: #d4af37; }
     <p class="mensaje error" id="errorAcceso" hidden></p>
   </div>
 
+  <!-- N-T7: fijar contrasena tras enlace de invitacion o de recuperacion.
+       Solo visible cuando la pagina se abrio desde ese enlace (o el cliente
+       aviso PASSWORD_RECOVERY). Sin este formulario el usuario confirmado
+       por invitacion no podia fijar su contrasena desde el portal. -->
+  <div id="establecerClave" class="card" hidden>
+    <h2>Establecer contraseña</h2>
+    <p>Llegaste desde el enlace de invitación o de recuperación. Crea tu contraseña para entrar a tu portal.</p>
+    <form id="formEstablecerClave">
+      <label for="claveNueva">Contraseña nueva (12 a 72 caracteres)</label>
+      <input id="claveNueva" type="password" required minlength="12" maxlength="72" autocomplete="new-password">
+      <label for="claveConfirmar">Confirmar contraseña</label>
+      <input id="claveConfirmar" type="password" required minlength="12" maxlength="72" autocomplete="new-password">
+      <button type="submit">Guardar contraseña</button>
+    </form>
+    <p class="mensaje ok" id="okClave" hidden></p>
+    <p class="mensaje error" id="errorClave" hidden></p>
+  </div>
+
   <div id="panel" hidden>
 
     <h2>Mis números</h2>
@@ -278,7 +296,7 @@ function mostrarError(elemento, mensaje) {
   elemento.hidden = false;
 }
 function limpiarMensajes() {
-  for (const id of ['errorAcceso','okPreinscripcion','errorPreinscripcion','errorPublicidad','okCredencial','errorCredencial','errorRecibo']) {
+  for (const id of ['errorAcceso','okPreinscripcion','errorPreinscripcion','errorPublicidad','okCredencial','errorCredencial','errorRecibo','errorClave','okClave']) {
     $(id).hidden = true;
   }
 }
@@ -300,6 +318,32 @@ async function rpc(nombre, parametros) {
   const { data, error } = await esquemaPartners.rpc(nombre, parametros || {});
   if (error) throw new Error(error.message);
   return data;
+}
+
+// N-T7: el portal no tenia forma de fijar la contrasena tras un enlace de
+// invitacion o de recuperacion. supabase-js intercambia solo el ?code= al
+// cargar y crea la sesion, pero sin updateUser el usuario no podia fijar
+// su contrasena desde el portal. Este formulario solo aparece cuando la
+// pagina se abrio desde ese enlace (o el cliente aviso PASSWORD_RECOVERY).
+let claveEstablecida = false;
+
+function esCallbackClave() {
+  const busqueda = window.location.search || '';
+  const fragmento = window.location.hash || '';
+  return /(?:^|[?&])code=/.test(busqueda)
+    || /(?:^|[?&])type=(invite|recovery)/.test(busqueda)
+    || /(?:^|[#&])type=(invite|recovery)/.test(fragmento)
+    || /(?:^|[#&])access_token=/.test(fragmento);
+}
+
+function mostrarEstablecerClave() {
+  limpiarMensajes();
+  $('acceso').hidden = true;
+  $('panel').hidden = true;
+  $('salir').hidden = false;
+  $('establecerClave').hidden = false;
+  estado.textContent = 'Establece tu contraseña para entrar a tu portal.';
+  if (typeof $('establecerClave').scrollIntoView === 'function') $('establecerClave').scrollIntoView();
 }
 
 async function cargarPanel() {
@@ -441,6 +485,10 @@ async function actualizarSesion() {
     return;
   }
   estado.textContent = 'Sesión activa.';
+  if (ES_CALLBACK_CLAVE && !claveEstablecida) {
+    mostrarEstablecerClave();
+    return;
+  }
   try {
     await cargarPanel();
   } catch (err) {
@@ -449,6 +497,39 @@ async function actualizarSesion() {
     estado.textContent = 'No se pudo cargar tu portal. Inténtalo de nuevo.';
   }
 }
+
+$('formEstablecerClave').addEventListener('submit', async (evento) => {
+  evento.preventDefault();
+  limpiarMensajes();
+  const nueva = $('claveNueva').value;
+  const confirmar = $('claveConfirmar').value;
+  if (nueva.length < 12 || nueva.length > 72) {
+    mostrarError($('errorClave'), 'La contraseña debe tener entre 12 y 72 caracteres.');
+    return;
+  }
+  if (nueva !== confirmar) {
+    mostrarError($('errorClave'), 'Las contraseñas no coinciden. Escríbelas de nuevo.');
+    return;
+  }
+  const boton = evento.target.querySelector('button[type="submit"]');
+  boton.disabled = true;
+  boton.textContent = 'Guardando...';
+  try {
+    const { error } = await cliente.auth.updateUser({ password: nueva });
+    if (error) throw error;
+    claveEstablecida = true;
+    $('formEstablecerClave').reset();
+    $('establecerClave').hidden = true;
+    await actualizarSesion();
+    estado.textContent = 'Contraseña establecida. Ya puedes entrar a tu portal.';
+  } catch (err) {
+    console.error(err);
+    mostrarError($('errorClave'), 'No se pudo guardar la contraseña. Inténtalo de nuevo.');
+  } finally {
+    boton.disabled = false;
+    boton.textContent = 'Guardar contraseña';
+  }
+});
 
 $('formAcceso').addEventListener('submit', async (evento) => {
   evento.preventDefault();
@@ -532,9 +613,14 @@ $('formVerificarCredencial').addEventListener('submit', async (evento) => {
 // y la página quedaba en "Verificando sesión...").
 // Si la sesión expira o se cierra mientras se usa el portal, se vuelve a
 // la pantalla de acceso en lugar de dejar el panel visible con RPC fallidas.
+// N-T7: se captura ANTES de crear el cliente, porque supabase-js puede
+// limpiar el ?code= de la URL al intercambiarlo por la sesion.
+const ES_CALLBACK_CLAVE = esCallbackClave();
 if (iniciarPortal()) {
   cliente.auth.onAuthStateChange((evento) => {
     if (evento === 'SIGNED_OUT') actualizarSesion();
+    if (evento === 'PASSWORD_RECOVERY') mostrarEstablecerClave();
+    if (evento === 'SIGNED_IN' && ES_CALLBACK_CLAVE && !claveEstablecida) mostrarEstablecerClave();
   });
   actualizarSesion();
 }
