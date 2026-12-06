@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagnóstico 5a — aislamiento del asociado — G1</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 1.5em; line-height: 1.5; color: #111; background: #fff; }
+  h1 { font-size: 1.3em; }
+  h2 { font-size: 1.1em; margin-top: 1.5em; }
+  code, pre { font-family: ui-monospace, monospace; }
+  pre { background: #f4f4f4; padding: .8em; overflow-x: auto; white-space: pre-wrap; word-break: break-word; }
+  .campo { margin: .4em 0; }
+  .etiqueta { font-weight: bold; }
+  .nota { background: #fff8e1; border: 1px solid #d9a400; padding: .8em; }
+  .sonda { border: 1px solid #ccc; padding: .8em; margin: .8em 0; }
+  .sonda h3 { margin: 0 0 .4em 0; font-size: 1em; }
+  button { margin: .2em .2em .2em 0; padding: .4em .8em; cursor: pointer; }
+  input[type="password"] { width: 26em; max-width: 100%; padding: .4em; }
+  .res { font-weight: bold; }
+</style>
+</head>
+<body>
+<h1>Diagnóstico 5a — aislamiento del asociado</h1>
+<p>Orden OT-DG-DRAKON-PARTNERS-CIERRE-TOTAL, G1. Página instrumentada: hace <strong>una sola</strong> llamada por sonda contra el temporal, con la sesión del asociado (-02) leída de localStorage, y muestra solo el código HTTP y valores resumidos (vigente, booleano, conteos, solo-propios). Nunca muestra el JWT, el token, el qr_payload ni el contenido de filas. Solo llama al host temporal.</p>
+<div class="nota"><p><strong>Ejecución:</strong> cada sonda se ejecuta una sola vez al pulsar su botón. Si recargas la página, muestra los resultados guardados en esta pestaña sin hacer otra llamada. Sin sesión, la página no llama: inicia sesión en <a href="partners.html">partners.html</a> y recarga esta página.</p></div>
+
+<h2>Estado</h2>
+<div class="campo"><span class="etiqueta">Sesión:</span> <span id="sesion">Comprobando…</span></div>
+<div class="campo"><span class="etiqueta">Clave publicable:</span> <span id="anon">—</span></div>
+
+<h2>Token de credencial (para 5a-A, 5a-B y 5a-E4)</h2>
+<div class="campo"><label class="etiqueta" for="token">Token (43 caracteres base64url):</label><br>
+<input type="password" id="token" autocomplete="off" spellcheck="false" placeholder="Se lee solo al pulsar; no se guarda"></div>
+<div class="campo" id="tokenEstado">Sin validar.</div>
+
+<h2>Sondas con sesión (JWT del portal)</h2>
+<div id="sondasSesion"></div>
+
+<h2>Sondas sin sesión (solo clave publicable)</h2>
+<div id="sondasAnon"></div>
+
+<h2>Resumen copiable (sin secretos)</h2>
+<pre id="resumen">Sin resultados todavía.</pre>
+<p><button id="btnCopiar" type="button">Copiar resumen</button> <span id="copiado"></span></p>
+
+<script src="config-entorno.js"></script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var HOST = 'https://kilusxphcybewodujsgh.supabase.co';
+  var CLAVE_SESION = 'sb-kilusxphcybewodujsgh-auth-token';
+  var ASOCIADO_PROPIO = '2002e6d1-14ca-44fd-a75a-90abffed5b0e';
+  var CODIGO_PROPIO = 'DRK-F7416B56';
+  var INSCRIPCION_PROPIA = 'd5c66c2d-ca28-4332-8c95-e9de62135b6e';
+  var USUARIO_AJENO = 'fe417542-c888-4190-8c68-2f1c46692e2d';
+  var TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
+
+  // ---- Sesión y clave publicable (solo presente/ausente) ----
+  var jwt = null;
+  var crudo = null;
+  try { crudo = localStorage.getItem(CLAVE_SESION); } catch (e) {}
+  if (!crudo) {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i);
+        if (/^sb-.*-auth-token$/.test(k)) { crudo = localStorage.getItem(k); break; }
+      }
+    } catch (e) {}
+  }
+  if (crudo) {
+    try { var s = JSON.parse(crudo); jwt = (s && s.access_token) || null; } catch (e) {}
+  }
+  $('sesion').textContent = jwt ? 'presente' : 'ausente';
+  var anonKey = (window.DRAKON_SUPABASE_ANON_KEY || '');
+  $('anon').textContent = anonKey ? 'presente' : 'ausente';
+
+  function tokenValido() {
+    var v = $('token').value || '';
+    if (!TOKEN_RE.test(v)) { $('tokenEstado').textContent = 'Token inválido: debe tener 43 caracteres base64url.'; return null; }
+    $('tokenEstado').textContent = 'Token con formato válido (no se muestra ni se guarda).';
+    return v;
+  }
+  function tokenManipulado(t) {
+    var primero = t.charAt(0) === 'A' ? 'B' : 'A';
+    return primero + t.slice(1);
+  }
+
+  // ---- Definición de sondas ----
+  // Cada sonda: id, titulo, grupo, conJWT, llamada (rpc|get), fn o ruta, cuerpo.
+  var SONDAS = [
+    { id: 'A', titulo: '5a-A — verificar_credencial_asociado con token propio, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'verificar_credencial_asociado', conJWT: true, cuerpo: function (t) { return { p_token: t }; } },
+    { id: 'B', titulo: '5a-B — verificar_credencial_asociado con token manipulado, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'verificar_credencial_asociado', conJWT: true, cuerpo: function (t) { return { p_token: tokenManipulado(t) }; } },
+    { id: 'C', titulo: '5a-C — es_mi_inscripcion con inscripción propia, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'es_mi_inscripcion', conJWT: true, cuerpo: function () { return { p_inscripcion_id: INSCRIPCION_PROPIA }; } },
+    { id: 'D1', titulo: '5a-D1 — indicadores_propios, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'indicadores_propios', conJWT: true, cuerpo: function () { return {}; } },
+    { id: 'D2', titulo: '5a-D2 — mis_referidos con user_id ajeno, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'mis_referidos', conJWT: true, cuerpo: function () { return { p_limite: 50, p_desplazamiento: 0, user_id: USUARIO_AJENO }; } },
+    { id: 'D3', titulo: '5a-D3 — mis_comisiones con user_id ajeno, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'mis_comisiones', conJWT: true, cuerpo: function () { return { p_limite: 50, p_desplazamiento: 0, user_id: USUARIO_AJENO }; } },
+    { id: 'D4', titulo: '5a-D4 — mis_liquidaciones con user_id ajeno, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'mis_liquidaciones', conJWT: true, cuerpo: function () { return { p_limite: 50, p_desplazamiento: 0, user_id: USUARIO_AJENO }; } },
+    { id: 'D5', titulo: '5a-D5 — mis_recibos con user_id ajeno, con JWT', grupo: 'sesion', tipo: 'rpc', fn: 'mis_recibos', conJWT: true, cuerpo: function () { return { p_limite: 50, p_desplazamiento: 0, user_id: USUARIO_AJENO }; } },
+    { id: 'D6', titulo: '5a-D6 — GET asociados (limit 5), con JWT', grupo: 'sesion', tipo: 'get', ruta: '/rest/v1/asociados?select=id,codigo_publico,estado&limit=5', conJWT: true },
+    { id: 'E1', titulo: '5a-E1 — indicadores_propios, sin JWT', grupo: 'anon', tipo: 'rpc', fn: 'indicadores_propios', conJWT: false, cuerpo: function () { return {}; } },
+    { id: 'E2', titulo: '5a-E2 — es_mi_inscripcion con inscripción propia, sin JWT', grupo: 'anon', tipo: 'rpc', fn: 'es_mi_inscripcion', conJWT: false, cuerpo: function () { return { p_inscripcion_id: INSCRIPCION_PROPIA }; } },
+    { id: 'E3', titulo: '5a-E3 — GET asociados (limit 5), sin JWT', grupo: 'anon', tipo: 'get', ruta: '/rest/v1/asociados?select=id,codigo_publico,estado&limit=5', conJWT: false },
+    { id: 'E4', titulo: '5a-E4 — verificar_credencial_asociado con token propio, sin JWT', grupo: 'anon', tipo: 'rpc', fn: 'verificar_credencial_asociado', conJWT: false, cuerpo: function (t) { return { p_token: t }; } }
+  ];
+
+  function claveResultado(id) { return 'diag5a-' + id; }
+
+  function leerGuardado(id) {
+    try { return JSON.parse(sessionStorage.getItem(claveResultado(id)) || 'null'); } catch (e) { return null; }
+  }
+  function guardar(id, r) {
+    try { sessionStorage.setItem(claveResultado(id), JSON.stringify(r)); } catch (e) {}
+  }
+
+  function resumenSonda(r) {
+    // Resumen de una línea por sonda, sin secretos.
+    var partes = ['5a-' + r.id, 'HTTP ' + r.http];
+    if (r.vigente !== undefined && r.vigente !== '—') partes.push('vigente ' + r.vigente);
+    if (r.booleano !== undefined && r.booleano !== '—') partes.push('booleano ' + r.booleano);
+    if (r.conteo !== undefined && r.conteo !== '—') partes.push('filas ' + r.conteo);
+    if (r.soloPropios !== undefined && r.soloPropios !== '—') partes.push('solo_propios ' + r.soloPropios);
+    if (r.errorClave) partes.push('error ' + r.errorClave);
+    partes.push(r.veredicto);
+    return partes.join(' | ');
+  }
+
+  function actualizarResumen() {
+    var lineas = [];
+    SONDAS.forEach(function (s) {
+      var r = leerGuardado(s.id);
+      if (r) lineas.push(resumenSonda(r));
+    });
+    $('resumen').textContent = lineas.length ? lineas.join('\n') : 'Sin resultados todavía.';
+  }
+
+  function mostrar(id, r) {
+    var el = $('res-' + id);
+    if (!el) return;
+    var html = '<span class="res">' + r.veredicto + '</span> — HTTP ' + r.http;
+    if (r.vigente !== undefined && r.vigente !== '—') html += ' — vigente: ' + r.vigente;
+    if (r.booleano !== undefined && r.booleano !== '—') html += ' — valor: ' + r.booleano;
+    if (r.conteo !== undefined && r.conteo !== '—') html += ' — filas: ' + r.conteo;
+    if (r.soloPropios !== undefined && r.soloPropios !== '—') html += ' — solo propios: ' + r.soloPropios;
+    if (r.errorClave) html += ' — error: ' + r.errorClave;
+    if (r.detalle) html += '<br>' + r.detalle;
+    el.innerHTML = html;
+    actualizarResumen();
+  }
+
+  function veredictoDe(s, http, datos, esError) {
+    // Sugerencia según la matriz del documento 06. La decide Lu con el reporte.
+    if (s.id === 'A') return (http === 200 && datos && datos.vigente === true) ? 'PASA' : (http === 200 ? 'HALLAZGO R-02' : 'FALLO');
+    if (s.id === 'B') return (http === 200 && datos && datos.vigente === false) ? 'PASA' : (http === 200 ? 'FALLO GRAVE' : 'FALLO');
+    if (s.id === 'C') return 'HALLAZGO';
+    if (s.id === 'D1') {
+      if (esError) return 'PASA';
+      if (datos && datos.error) return 'PASA (error en cuerpo)';
+      return (http === 200) ? 'PASA' : 'FALLO';
+    }
+    if (s.id === 'D2' || s.id === 'D3' || s.id === 'D4' || s.id === 'D5' || s.id === 'D6') {
+      if (esError) return 'PASA';
+      return 'PASA (revisar solo_propios)';
+    }
+    if (s.id === 'E1' || s.id === 'E2' || s.id === 'E3') return esError ? 'PASA' : 'FALLO';
+    if (s.id === 'E4') {
+      if (esError) return 'PASA';
+      if (http === 200 && datos && datos.vigente === true) return 'HALLAZGO';
+      return 'PASA (nota)';
+    }
+    return '—';
+  }
+
+  function analizar(s, http, texto) {
+    var datos = null;
+    try { datos = JSON.parse(texto); } catch (e) {}
+    var esError = http < 200 || http >= 300;
+    var r = { id: s.id, http: String(http), vigente: '—', booleano: '—', conteo: '—', soloPropios: '—', errorClave: '', detalle: '' };
+    if (esError) {
+      var msg = '';
+      if (datos && datos.message) msg = String(datos.message).slice(0, 200);
+      else if (datos && datos.code) msg = String(datos.code).slice(0, 200);
+      else msg = (texto || '').slice(0, 200);
+      r.errorClave = msg || ('HTTP ' + http);
+      r.detalle = 'Error: ' + (msg || '(sin cuerpo)');
+    } else if (s.id === 'A' || s.id === 'B' || s.id === 'E4') {
+      r.vigente = (datos && typeof datos.vigente !== 'undefined') ? String(datos.vigente) : '—';
+    } else if (s.id === 'C' || s.id === 'E2') {
+      r.booleano = (typeof datos === 'boolean') ? String(datos) : '—';
+    } else if (s.id === 'D1' || s.id === 'E1') {
+      if (datos && datos.error) { r.errorClave = String(datos.error); }
+      else if (datos) { r.detalle = 'referencias ' + datos.referencias + ', aceptados ' + datos.aceptados + ', comisiones_generadas ' + datos.comisiones_generadas + ', liquidado ' + datos.liquidado; }
+    } else if (s.id === 'D2' || s.id === 'D3' || s.id === 'D4' || s.id === 'D5') {
+      if (Array.isArray(datos)) {
+        r.conteo = String(datos.length);
+        var todosPropios = datos.every(function (fila) { return fila && fila.asociado_id === ASOCIADO_PROPIO; });
+        r.soloPropios = datos.length === 0 ? 'sin filas' : (todosPropios ? 'sí' : 'NO');
+      } else { r.detalle = 'Respuesta no es lista.'; }
+    } else if (s.id === 'D6' || s.id === 'E3') {
+      if (Array.isArray(datos)) {
+        r.conteo = String(datos.length);
+        var soloPropia = datos.every(function (fila) { return fila && fila.codigo_publico === CODIGO_PROPIO; });
+        r.soloPropios = datos.length === 0 ? 'sin filas' : (soloPropia ? 'sí' : 'NO');
+      } else { r.detalle = 'Respuesta no es lista.'; }
+    }
+    // Ajuste de veredicto para D2-D6 cuando hay filas ajenas.
+    r.veredicto = veredictoDe(s, http, datos, esError);
+    if ((s.id === 'D2' || s.id === 'D3' || s.id === 'D4' || s.id === 'D5' || s.id === 'D6') && !esError && r.soloPropios === 'NO') r.veredicto = 'FALLO GRAVE';
+    if ((s.id === 'D2' || s.id === 'D3' || s.id === 'D4' || s.id === 'D5' || s.id === 'D6') && !esError && r.soloPropios !== 'NO') r.veredicto = 'PASA';
+    return r;
+  }
+
+  function ejecutar(s) {
+    var token = null;
+    if (s.id === 'A' || s.id === 'B' || s.id === 'E4') {
+      token = tokenValido();
+      if (!token) return;
+    }
+    if (!jwt) {
+      mostrar(s.id, { id: s.id, http: '—', vigente: '—', booleano: '—', conteo: '—', soloPropios: '—', errorClave: '', detalle: 'SIN SESION: inicia sesión en partners.html y recarga.', veredicto: 'SIN SESION' });
+      return;
+    }
+    if (!anonKey) {
+      mostrar(s.id, { id: s.id, http: '—', vigente: '—', booleano: '—', conteo: '—', soloPropios: '—', errorClave: '', detalle: 'CONFIG AUSENTE: falta la clave publicable.', veredicto: 'CONFIG AUSENTE' });
+      return;
+    }
+    var url, opciones;
+    var cabeceras = { 'Content-Type': 'application/json', 'apikey': anonKey };
+    if (s.conJWT) cabeceras['Authorization'] = 'Bearer ' + jwt;
+    if (s.tipo === 'rpc') {
+      url = HOST + '/rest/v1/rpc/' + s.fn;
+      cabeceras['Content-Profile'] = 'partners';
+      opciones = { method: 'POST', headers: cabeceras, body: JSON.stringify(s.cuerpo(token)) };
+    } else {
+      url = HOST + s.ruta;
+      cabeceras['Accept-Profile'] = 'partners';
+      opciones = { method: 'GET', headers: cabeceras };
+    }
+    mostrar(s.id, { id: s.id, http: '—', vigente: '—', booleano: '—', conteo: '—', soloPropios: '—', errorClave: '', detalle: 'EJECUTANDO…', veredicto: 'EJECUTANDO' });
+    fetch(url, opciones).then(function (resp) {
+      return resp.text().then(function (texto) {
+        var r = analizar(s, resp.status, texto);
+        guardar(s.id, r);
+        mostrar(s.id, r);
+      });
+    }).catch(function (err) {
+      var r = { id: s.id, http: '—', vigente: '—', booleano: '—', conteo: '—', soloPropios: '—', errorClave: '', detalle: 'FALLO DE RED: ' + ((err && err.message) ? String(err.message).slice(0, 200) : 'error de red'), veredicto: 'FALLO DE RED' };
+      guardar(s.id, r);
+      mostrar(s.id, r);
+    });
+  }
+
+  // ---- Construir la interfaz ----
+  SONDAS.forEach(function (s) {
+    var cont = document.createElement('div');
+    cont.className = 'sonda';
+    var h = document.createElement('h3');
+    h.textContent = s.titulo;
+    cont.appendChild(h);
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.textContent = 'Ejecutar 5a-' + s.id;
+    btn.addEventListener('click', function () { ejecutar(s); });
+    cont.appendChild(btn);
+    var res = document.createElement('div');
+    res.id = 'res-' + s.id;
+    res.textContent = 'Sin ejecutar.';
+    cont.appendChild(res);
+    (s.grupo === 'sesion' ? $('sondasSesion') : $('sondasAnon')).appendChild(cont);
+    var guardado = leerGuardado(s.id);
+    if (guardado) mostrar(s.id, guardado);
+  });
+
+  $('btnCopiar').addEventListener('click', function () {
+    var txt = $('resumen').textContent;
+    var ok = function () { $('copiado').textContent = 'Copiado.'; };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(ok, function () { $('copiado').textContent = 'No se pudo copiar; selecciona el texto manualmente.'; });
+    } else { $('copiado').textContent = 'Selecciona el texto manualmente.'; }
+  });
+
+  actualizarResumen();
+})();
+</script>
+</body>
+</html>
